@@ -1,0 +1,16 @@
+{
+  "url": "https://centraldofuncionario.com.br/CODIGO_DA_EMPRESA",
+  "usuario": "",
+  "tipoLogin": "folha",
+  "horarios": ["07:30", "11:30", "12:30", "16:30"],
+  "diasDaSemana": ["seg", "ter", "qua", "qui", "sex"],
+  "datasSemPonto": [],
+  "cargaDiaria": "08:00",
+  "toleranciaMinutos": 5,
+  "esperaMaximaMinutos": 120,
+  "visivel": true,
+  "permitirLocalizacao": false,
+  "carregarImagens": true,
+  "segundosAntesDeFechar": 5,
+  "tempoLimiteSegundos": 60
+}
