@@ -33,7 +33,7 @@ export function batidasDeHoje(corpo, agora = new Date()) {
   if (!registro) throw new Error(`O dia ${hoje} não apareceu no cartão ponto.`);
   if (!Array.isArray(registro.batidas)) throw new Error('O dia de hoje veio sem a lista de batidas.');
   if (registro.feriado) throw new Error('O cartão indica feriado hoje.');
-  if (registro.registroPendente) throw new Error('Há batida de hoje ainda em processamento no site.');
+  if (registro.registroPendente) throw Object.assign(new Error('Há batida de hoje ainda em processamento no site.'), { pendente: true });
 
   const valores = registro.batidas.map((b) => String(b.valor ?? '').trim());
   const cheios = valores.filter(Boolean);

@@ -1,4 +1,30 @@
+import { dormir } from './pagina.js';
+
 const BOTAO = 'localizacao-incluir-ponto';
+const AVISO = 'modal-inclusao-ponto-suspeita-mensagem';
+const CONTINUAR = 'modal-inclusao-ponto-suspeita-botao-concluir';
+const FORA_DO_PERIMETRO = /local não permitido pela sua empresa/i;
+
+// Abre o site até a tela de login aparecer. Se o site não conectar ao servidor, recarrega e tenta de novo
+// por até `limiteMs`. Acontece antes do login, então não há risco de marcar duas vezes.
+export async function abrirLogin(pagina, url, aoFalhar, limiteMs = 3 * 60000) {
+  const fim = Date.now() + limiteMs;
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      await pagina.ir(url, Math.max(fim - Date.now(), 5000));
+      await pagina.esperar('carregar a tela de login', async () => {
+        if (await pagina.existe('login-senha')) return { ok: true };
+        if (/falha ao conectar/i.test(await pagina.texto())) throw new Error('o site não conectou ao servidor');
+        return { ok: false };
+      }, 30000);
+      return;
+    } catch (e) {
+      if (Date.now() + 10000 >= fim) throw new Error(`A tela de login não carregou em ${tentativa} tentativa(s): ${e.message}`);
+      aoFalhar(`Tentativa ${tentativa} de abrir o site falhou (${e.message}). Tentando de novo em 10 s.`);
+      await dormir(10000);
+    }
+  }
+}
 
 export async function abrirMenu(pagina, item) {
   await pagina.esperar('menu', async () => ({
@@ -29,16 +55,25 @@ export async function prepararPonto(pagina) {
   });
 }
 
-// Clica uma única vez e só considera sucesso se o site confirmar.
+// Inclui uma única vez e só considera sucesso se o site confirmar.
+// Se o site avisar que está fora do perímetro, clica em Continuar. Qualquer outro aviso interrompe.
 export async function incluirPonto(pagina, antesDoClique) {
   await pagina.clicar({ id: BOTAO }, antesDoClique);
-  const r = await pagina.esperar('confirmação do site (confira o cartão ponto antes de tentar de novo)', async () => {
-    for (const id of ['localizacao-sucesso', 'localizacao-erro', 'localizacao-erro-justificativa']) {
+  const esperarResposta = (...ids) => pagina.esperar('confirmação do site (confira o cartão ponto antes de tentar de novo)', async () => {
+    for (const id of ['localizacao-sucesso', 'localizacao-erro', 'localizacao-erro-justificativa', ...ids]) {
       if (await pagina.existe(id)) return { ok: true, id };
     }
     return { ok: false };
   });
-  const mensagem = await pagina.textoDe(r.id);
-  if (r.id !== 'localizacao-sucesso') throw new Error(`O site recusou: ${mensagem}`);
-  return mensagem;
+  let { id } = await esperarResposta(AVISO);
+  const foraDoPerimetro = id === AVISO;
+  if (foraDoPerimetro) {
+    const aviso = await pagina.textoDe(AVISO);
+    if (!FORA_DO_PERIMETRO.test(aviso)) throw Object.assign(new Error(`O site pediu confirmação e nada foi marcado: ${aviso}`), { recusado: true });
+    await pagina.clicar({ id: CONTINUAR });
+    ({ id } = await esperarResposta());
+  }
+  const mensagem = await pagina.textoDe(id);
+  if (id !== 'localizacao-sucesso') throw Object.assign(new Error(`O site recusou: ${mensagem}`), { recusado: true });
+  return foraDoPerimetro ? `${mensagem} (fora do perímetro da empresa)` : mensagem;
 }

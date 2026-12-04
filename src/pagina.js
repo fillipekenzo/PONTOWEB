@@ -1,5 +1,5 @@
 // Ações na página: esperar, digitar, clicar e listar botões.
-export const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+export const dormir = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 // Executada dentro da página.
 function procurar(alvo) {
@@ -65,13 +65,19 @@ export class Pagina {
     return r.result.value;
   }
 
-  async ir(url) {
-    const r = await this.cdp('Page.navigate', { url });
-    if (r.errorText) throw new Error(`Não foi possível abrir ${url}: ${r.errorText}`);
+  // Tenta de novo por até 2 minutos: ao acordar da suspensão, a rede demora a voltar.
+  async ir(url, limiteMs = Math.max(this.limiteMs, 120000)) {
+    const fim = Date.now() + limiteMs;
+    for (;;) {
+      const r = await this.cdp('Page.navigate', { url });
+      if (!r.errorText) return;
+      if (Date.now() >= fim) throw new Error(`Não foi possível abrir ${url}: ${r.errorText}`);
+      await dormir(3000);
+    }
   }
 
-  async esperar(descricao, condicao) {
-    const fim = Date.now() + this.limiteMs;
+  async esperar(descricao, condicao, limiteMs = this.limiteMs) {
+    const fim = Date.now() + limiteMs;
     let estado;
     do {
       const r = await condicao();

@@ -1,12 +1,13 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { manterAcordado, suspenderSeAcordouSozinho } from './acordado.js';
 import { agendar, desagendar } from './agenda.js';
 import { lerCartao, observarCartao } from './cartao.js';
 import { abrirChrome } from './chrome.js';
-import { DIAS, dataDe, decidir, horarioAtual, minutoDe, minutosTrabalhados, paraHora } from './horario.js';
+import { DIAS, antecedencia, dataDe, decidir, horarioAtual, dependeDoCartao, janelaDeClique, minutoDe, minutoSorteado, minutosTrabalhados, paraHora, paraMinutos } from './horario.js';
 import { Pagina, dormir } from './pagina.js';
-import { incluirPonto, prepararPonto } from './ponto.js';
+import { abrirLogin, incluirPonto, prepararPonto } from './ponto.js';
 import { lerSenha, salvarSenha } from './senha.js';
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,6 +34,18 @@ function lerConfig() {
   if (!(c.toleranciaMinutos > 0) || !(c.esperaMaximaMinutos >= 0)) {
     throw new Error('"toleranciaMinutos" e "esperaMaximaMinutos" devem ser números');
   }
+  if (!Number.isInteger(c.variacaoMinutos ?? 0) || c.variacaoMinutos < 0 || c.variacaoMinutos > 15) {
+    throw new Error('"variacaoMinutos" deve ser um número inteiro de 0 a 15');
+  }
+  if (!Number.isInteger(c.tentarPorMinutos ?? 0) || c.tentarPorMinutos < 0) throw new Error('"tentarPorMinutos" deve ser um número inteiro de minutos');
+  // As tentativas de um horário não podem invadir o início do próximo (a tarefa ignoraria o próximo).
+  c.horarios.slice(1).forEach((h, i) => {
+    const ultimoClique = paraMinutos(c.horarios[i]) + (c.variacaoMinutos ?? 0) + janelaDeClique(c);
+    if (ultimoClique >= paraMinutos(h) - antecedencia(c, i + 1)) {
+      throw new Error(`"tentarPorMinutos" é grande demais: as tentativas de ${c.horarios[i]} invadiriam o horário ${h}`);
+    }
+  });
+  if (typeof (c.suspenderAoTerminar ?? false) !== 'boolean') throw new Error('"suspenderAoTerminar" deve ser true ou false');
   if (!c.diasDaSemana.length || !c.diasDaSemana.every((d) => DIAS.includes(d))) throw new Error(`"diasDaSemana" aceita: ${DIAS.join(', ')}`);
   return c;
 }
@@ -66,7 +79,7 @@ async function comSessao(config, tarefa) {
       });
     }
     const cartao = await observarCartao(chrome);
-    await pagina.ir(config.url);
+    await abrirLogin(pagina, config.url, log);
     await entrar(pagina, config, senha);
     log('Login feito');
     const resultado = await tarefa(pagina, cartao);
@@ -88,19 +101,53 @@ async function cartaoComLog(pagina, cartao) {
   return batidas;
 }
 
+const MINUTOS_ENTRE_TENTATIVAS = 2;
 const jaTentou = (chave) => existsSync(arquivoTentativa) && readFileSync(arquivoTentativa, 'utf8') === chave;
 
+// Devolve true quando a batida está garantida (marcada agora ou já no cartão) ou não há ponto hoje.
 async function executar(config) {
-  const { chave, indice, motivo } = horarioAtual(config);
-  if (!chave) return log(`Nada a fazer: ${motivo}`);
-  if (jaTentou(chave)) return log(`Nada a fazer: ${chave} já teve uma tentativa`);
+  const { chave, indice, motivo, semPonto } = horarioAtual(config);
+  if (!chave) {
+    log(`Nada a fazer: ${motivo}`);
+    return !!semPonto;
+  }
+  if (jaTentou(chave)) {
+    log(`Nada a fazer: ${chave} já teve uma tentativa`);
+    return false;
+  }
+  manterAcordado();
   const dia = chave.slice(0, 10);
+  const ultima = indice === config.horarios.length - 1;
 
-  // Uma sessão: lê o cartão e marca, ou devolve o minuto em que a carga fecha.
+  // Entrada e saídas de intervalo só dependem do sorteio: espera o minuto com o navegador fechado.
+  if (!dependeDoCartao(config, indice)) {
+    const alvo = minutoSorteado(config, dia, indice);
+    log(`Horário do dia para ${config.horarios[indice]}: ${paraHora(alvo)}`);
+    await dormir(new Date().setHours(0, alvo, 0, 0) - Date.now());
+  }
+
+  let clicou = false;
+  // Até que minuto continua tentando: pelo cartão (decidir) ou, antes de lê-lo, pelo maior horário possível.
+  let limite = paraMinutos(config.horarios[indice]) + (config.variacaoMinutos ?? 0)
+    + (ultima ? config.esperaMaximaMinutos : 0) + janelaDeClique(config);
+
+  // Uma sessão: lê o cartão e marca. Depois de um clique sem confirmação, só confere o cartão: nunca clica de novo.
   const sessao = () => comSessao(config, async (pagina, cartao) => {
-    const decisao = decidir(config, indice, await cartaoComLog(pagina, cartao));
-    if (decisao.pular) return log(`Nada a fazer: ${decisao.pular}`);
-    if (minutoDe(new Date()) < decisao.aPartirDe) return decisao.aPartirDe;
+    let batidas;
+    try {
+      batidas = await cartaoComLog(pagina, cartao);
+    } catch (e) {
+      if (clicou && e.pendente) return { marcado: 'A batida aparece em processamento no cartão.' };
+      throw e;
+    }
+    if (clicou) {
+      if (batidas.length > indice) return { marcado: 'A batida apareceu no cartão.' };
+      throw new Error('o clique não teve confirmação e o cartão ainda não mostra a batida');
+    }
+    const decisao = decidir(config, indice, batidas, dia);
+    if (decisao.pular) return { marcado: `Nada a fazer: ${decisao.pular}` };
+    limite = decisao.ate;
+    if (minutoDe(new Date()) < decisao.aPartirDe) return { esperarAte: decisao.aPartirDe };
 
     await prepararPonto(pagina);
     const mensagem = await incluirPonto(pagina, () => {
@@ -112,17 +159,38 @@ async function executar(config) {
       if (jaTentou(chave)) throw new Error(`${chave} já teve uma tentativa; nada foi marcado.`);
       // Gravado antes do clique: na dúvida, nunca marca duas vezes o mesmo horário.
       writeFileSync(arquivoTentativa, chave);
+      clicou = true;
     });
-    log(`Ponto incluído (${chave}): ${mensagem}`);
+    return { marcado: `Ponto incluído (${chave}): ${mensagem}` };
   });
 
-  const saida = await sessao();
-  if (saida === undefined) return;
-  log(`A carga de ${config.cargaDiaria} fecha às ${paraHora(saida)}. Aguardando com o navegador fechado.`);
-  await dormir(new Date().setHours(0, saida, 0, 0) - Date.now());
-  // Nova sessão: relê o cartão, pois ele pode ter mudado durante a espera.
-  const outra = await sessao();
-  if (outra !== undefined) throw new Error(`O cartão mudou durante a espera (carga fecha às ${paraHora(outra)}). Nada foi marcado.`);
+  for (let falhas = 0; ;) {
+    let r;
+    try {
+      r = await sessao();
+    } catch (e) {
+      if (e.recusado) throw e;
+      falhas++;
+      const proxima = minutoDe(new Date()) + MINUTOS_ENTRE_TENTATIVAS;
+      if (dataDe(new Date()) !== dia || proxima >= limite) {
+        throw new Error(clicou
+          ? `${e.message.replace(/.$/, '')}. Confira o cartão ponto: nada mais será clicado.`
+          : `${e.message.replace(/.$/, '')} (desisti após ${falhas} tentativa(s); nada foi marcado)`);
+      }
+      log(`Tentativa ${falhas} falhou: ${e.message.replace(/.$/, '')}. Tentando de novo em ${MINUTOS_ENTRE_TENTATIVAS} min (até ${paraHora(limite)}).`);
+      await dormir(MINUTOS_ENTRE_TENTATIVAS * 60000);
+      continue;
+    }
+    if (r.marcado) {
+      log(r.marcado);
+      return true;
+    }
+    log(ultima
+      ? `Saída do dia (carga de ${config.cargaDiaria} com a variação do dia): ${paraHora(r.esperarAte)}. Aguardando com o navegador fechado.`
+      : `Volta do intervalo às ${paraHora(r.esperarAte)}. Aguardando com o navegador fechado.`);
+    // Depois da espera, uma nova sessão relê o cartão, pois ele pode ter mudado.
+    await dormir(new Date().setHours(0, r.esperarAte, 0, 0) - Date.now());
+  }
 }
 
 const testar = (config) => comSessao(config, async (pagina, cartao) => {
@@ -136,6 +204,7 @@ const listar = (config) => comSessao(config, async (pagina) => {
   console.table(await pagina.listar());
 });
 
+let suspensao = null; // início da execução, quando deve suspender ao terminar
 try {
   if (comando === 'senha') {
     salvarSenha(join(raiz, '.senha'));
@@ -149,7 +218,10 @@ try {
     desagendar(lerConfig(), raiz);
     log('Agendamento removido');
   } else if (comando === 'executar') {
-    await executar(lerConfig());
+    const config = lerConfig();
+    const inicio = Date.now();
+    // Só volta a suspender quando a batida está garantida; se falhou, o computador fica ligado.
+    if ((await executar(config)) && config.suspenderAoTerminar) suspensao = inicio;
   } else if (comando === 'testar') {
     await testar(lerConfig());
   } else if (comando === 'listar') {
@@ -161,3 +233,6 @@ try {
   log(`ERRO: ${e.message}`);
   process.exitCode = 1;
 }
+
+// Depois de marcar (ou falhar), volta a suspender se foi a tarefa que acordou o computador.
+if (suspensao) await suspenderSeAcordouSozinho(suspensao, log);
