@@ -186,7 +186,7 @@ async function executar(config) {
       return true;
     }
     log(ultima
-      ? `Saída do dia (carga de ${config.cargaDiaria} com a variação do dia): ${paraHora(r.esperarAte)}. Aguardando com o navegador fechado.`
+      ? `Saída do dia (fecha a carga de ${config.cargaDiaria}): ${paraHora(r.esperarAte)}. Aguardando com o navegador fechado.`
       : `Volta do intervalo às ${paraHora(r.esperarAte)}. Aguardando com o navegador fechado.`);
     // Depois da espera, uma nova sessão relê o cartão, pois ele pode ter mudado.
     await dormir(new Date().setHours(0, r.esperarAte, 0, 0) - Date.now());

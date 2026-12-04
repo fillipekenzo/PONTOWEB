@@ -18,8 +18,8 @@ export function variacao(config, data, indice) {
   return sorteio[4] & 1 ? minutos : -minutos;
 }
 
-// Quantos minutos antes do horário o programa pode começar. A última batida soma a variação da entrada
-// e a da própria saída, então pode sair até 2 × "variacaoMinutos" mais cedo.
+// Quantos minutos antes do horário o programa pode começar. A última batida acompanha a entrada
+// (até "variacaoMinutos" mais cedo); a folga dobrada também cobre ajustes manuais no cartão.
 export const antecedencia = (config, indice) => (config.variacaoMinutos ?? 0) * (indice === config.horarios.length - 1 ? 2 : 1);
 
 // Devolve { chave, indice } quando agora é um horário permitido, ou { motivo } quando não é.
@@ -72,8 +72,9 @@ export function decidir(config, indice, batidas, data) {
     return { aPartirDe: alvo, ate: alvo + janelaDeClique(config) };
   }
 
-  // Última batida: sai quando completar a carga diária, com a variação do dia.
-  const aPartirDe = batidas.at(-1) + paraMinutos(config.cargaDiaria) - minutosTrabalhados(batidas) + variacao(config, data, indice);
+  // Última batida: sai exatamente quando completar a carga diária (sem variação própria;
+  // ela já acompanha a variação da entrada, então a carga do dia é sempre a combinada).
+  const aPartirDe = batidas.at(-1) + paraMinutos(config.cargaDiaria) - minutosTrabalhados(batidas);
   if (aPartirDe - previsto > config.esperaMaximaMinutos) {
     throw new Error(`A carga só fecharia às ${paraHora(aPartirDe)}, além de "esperaMaximaMinutos". Nada foi marcado.`);
   }
