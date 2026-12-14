@@ -7,7 +7,7 @@ import { lerCartao, observarCartao } from './cartao.js';
 import { abrirChrome } from './chrome.js';
 import { DIAS, antecedencia, dataDe, decidir, horarioAtual, dependeDoCartao, janelaDeClique, minutoDe, minutoSorteado, minutosTrabalhados, paraHora, paraMinutos } from './horario.js';
 import { Pagina, dormir } from './pagina.js';
-import { abrirLogin, incluirPonto, prepararPonto } from './ponto.js';
+import { abrirLogin, continuarConectado, incluirPonto, prepararPonto } from './ponto.js';
 import { lerSenha, salvarSenha } from './senha.js';
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,6 +58,7 @@ async function entrar(pagina, config, senha) {
   }
   await pagina.digitar('login-numero-folha', String(config.usuario));
   await pagina.digitar('login-senha', senha);
+  if (!(await continuarConectado(pagina))) log('Aviso: não consegui marcar "Continuar conectado"; o login continua normalmente.');
   await pagina.clicar({ id: 'login-entrar' });
   try {
     await pagina.esperar('entrar', async () => ({ ok: !(await pagina.existe('login-senha')) }));
@@ -79,9 +80,12 @@ async function comSessao(config, tarefa) {
       });
     }
     const cartao = await observarCartao(chrome);
-    await abrirLogin(pagina, config.url, log);
-    await entrar(pagina, config, senha);
-    log('Login feito');
+    if (await abrirLogin(pagina, config.url, log)) {
+      log('Sessão continua conectada (sem login)');
+    } else {
+      await entrar(pagina, config, senha);
+      log('Login feito');
+    }
     const resultado = await tarefa(pagina, cartao);
     await dormir(config.segundosAntesDeFechar * 1000);
     return resultado;
@@ -165,6 +169,8 @@ async function executar(config) {
   });
 
   for (let falhas = 0; ;) {
+    // Se o PC foi suspenso no meio da execução e só voltou em outro dia, este horário já passou.
+    if (dataDe(new Date()) !== dia) throw new Error(`O dia mudou durante a execução (${chave}); nada mais será feito.`);
     let r;
     try {
       r = await sessao();

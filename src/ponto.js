@@ -5,25 +5,45 @@ const AVISO = 'modal-inclusao-ponto-suspeita-mensagem';
 const CONTINUAR = 'modal-inclusao-ponto-suspeita-botao-concluir';
 const FORA_DO_PERIMETRO = /local não permitido pela sua empresa/i;
 
-// Abre o site até a tela de login aparecer. Se o site não conectar ao servidor, recarrega e tenta de novo
-// por até `limiteMs`. Acontece antes do login, então não há risco de marcar duas vezes.
+const MENUS = ['menu-hamburguer', 'menu-cartao-ponto', 'menu-incluir-ponto'];
+
+// Abre o site até aparecer a tela de login ou, se a sessão continua conectada, o menu.
+// Devolve true quando já está conectado. Se o site não conectar ao servidor, recarrega e tenta de novo
+// por até `limiteMs`. Acontece antes de qualquer clique no ponto, então não há risco de marcar duas vezes.
 export async function abrirLogin(pagina, url, aoFalhar, limiteMs = 3 * 60000) {
   const fim = Date.now() + limiteMs;
   for (let tentativa = 1; ; tentativa++) {
     try {
       await pagina.ir(url, Math.max(fim - Date.now(), 5000));
-      await pagina.esperar('carregar a tela de login', async () => {
-        if (await pagina.existe('login-senha')) return { ok: true };
+      const { conectado } = await pagina.esperar('carregar a tela de login', async () => {
+        if (await pagina.existe('login-senha')) return { ok: true, conectado: false };
+        for (const id of MENUS) if (await pagina.existe(id)) return { ok: true, conectado: true };
         if (/falha ao conectar/i.test(await pagina.texto())) throw new Error('o site não conectou ao servidor');
         return { ok: false };
       }, 30000);
-      return;
+      return conectado;
     } catch (e) {
       if (Date.now() + 10000 >= fim) throw new Error(`A tela de login não carregou em ${tentativa} tentativa(s): ${e.message}`);
       aoFalhar(`Tentativa ${tentativa} de abrir o site falhou (${e.message}). Tentando de novo em 10 s.`);
       await dormir(10000);
     }
   }
+}
+
+// Marca "Continuar conectado" na tela de login (ícone FontAwesome U+F096 desmarcado, U+F046 marcado),
+// para as próximas execuções já abrirem conectadas. Devolve false se não conseguiu marcar.
+export async function continuarConectado(pagina) {
+  const marcado = () => pagina.avaliar(() => {
+    const rotulo = [...document.querySelectorAll('div')].find((e) => !e.children.length && e.innerText.trim() === 'Continuar conectado');
+    return rotulo?.previousElementSibling?.innerText === '';
+  });
+  if (await marcado()) return true;
+  await pagina.clicar({ texto: 'Continuar conectado' });
+  for (let i = 0; i < 8; i++) {
+    if (await marcado()) return true;
+    await dormir(250);
+  }
+  return false;
 }
 
 export async function abrirMenu(pagina, item) {

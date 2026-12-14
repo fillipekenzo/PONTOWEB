@@ -21,7 +21,11 @@ export async function abrirChrome({ perfil, visivel, carregarImagens }) {
     '--disable-component-update', '--disable-default-apps', '--mute-audio',
     '--renderer-process-limit=1', '--disk-cache-size=20971520',
     '--window-size=1280,800',
-    '--disable-features=Translate,OptimizationHints,MediaRouter',
+    // Com o PC em uso, a janela abre atrás das outras; sem isto o Chrome pausa a página "oculta"
+    // e o login trava depois de clicar em Entrar.
+    '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    '--disable-features=Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion',
   ];
   if (!visivel) args.push('--headless', '--disable-gpu');
   if (!carregarImagens) args.push('--blink-settings=imagesEnabled=false');
@@ -82,6 +86,8 @@ export async function abrirChrome({ perfil, visivel, carregarImagens }) {
     }
     if (!alvo) throw new Error('O navegador abriu sem nenhuma aba.');
     const { sessionId } = await enviar('Target.attachToTarget', { targetId: alvo.targetId, flatten: true });
+    // A página se comporta como se tivesse o foco, mesmo atrás das janelas de quem está usando o PC.
+    await enviar('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
     return { enviar, pagina: (m, p) => enviar(m, p, sessionId), aoEvento: (m, f) => ouvintes.set(m, f), fechar };
   } catch (e) {
     await fechar();

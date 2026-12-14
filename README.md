@@ -25,6 +25,9 @@ Precisa apenas de Node 22+ e Chrome (ou Edge). Não há dependências para insta
 - Não marca em `datasSemPonto` (formato `"2026-12-25"`): use para feriados, férias e faltas.
 - Se o site avisar que o local está fora do perímetro da empresa, clica em **Continuar** e anota isso no log. Com qualquer outro aviso (localização simulada, afastamento), não marca.
 - Se o site não abrir ou disser "Falha ao conectar com o servidor", recarrega a cada 10 s por até 3 minutos, antes do login.
+- No login, marca **Continuar conectado**. Nas próximas execuções o site já abre conectado e o login é pulado ("Sessão continua conectada" no log); só loga de novo quando o site encerrar a sessão. A sessão fica no perfil do navegador do programa (pasta `.perfil`).
+- Com o computador em uso, a janela do navegador abre atrás das outras; o programa impede o Chrome de pausar a página nesse caso (antes, o login travava).
+- Se uma execução ficar presa (ex.: o computador foi suspenso no meio dela), o próximo horário a encerra e roda normalmente. Ao mudar de versão com essa regra, rode `npm run agendar` de novo.
 - No máximo um clique por horário. Se o site não confirmar, não clica de novo: confere o cartão até `tentarPorMinutos`.
 - Com o computador **suspenso ou hibernado**, a tarefa acorda o computador no horário, marca e deixa o Windows voltar a dormir. Enquanto roda (inclusive esperando a saída), impede a suspensão.
 - Se algo falhar antes do clique (site fora do ar, login, cartão em processamento), tenta de novo a cada 2 minutos por até `tentarPorMinutos` (ex.: 30) depois do horário decidido. Depois de um clique sem confirmação, nunca clica de novo: só confere no cartão se a batida entrou.

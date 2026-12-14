@@ -6,12 +6,17 @@ const DIAS_WINDOWS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'F
 
 // Sem StartWhenAvailable: se o computador estiver desligado, o horário é perdido, não atrasado.
 // WakeToRun: acorda o computador suspenso ou hibernado no horário.
+// StopExisting: se uma execução anterior ainda estiver presa (ex.: o PC foi suspenso no meio dela),
+// o próximo horário a encerra e roda; com IgnoreNew, o dia seguinte inteiro era ignorado.
+// As execuções de um mesmo dia não se sobrepõem ("tentarPorMinutos" é validado para isso).
 export const MONTAR = `
 $ErrorActionPreference = 'Stop'
 $dias = $env:PONTO_DIAS -split ','
 $gatilhos = @($env:PONTO_HORARIOS -split ',' | ForEach-Object { New-ScheduledTaskTrigger -Weekly -DaysOfWeek $dias -At ([datetime]$_) })
 $acao = New-ScheduledTaskAction -Execute $env:PONTO_NODE -Argument 'src\\index.js' -WorkingDirectory $env:PONTO_RAIZ
-$opcoes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -WakeToRun -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+$opcoes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -WakeToRun -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+# O cmdlet do PowerShell 5.1 não aceita StopExisting; o valor 3 do Agendador é StopExisting.
+$opcoes.CimInstanceProperties.Item('MultipleInstances').Value = 3
 `;
 
 export function ambiente(config, raiz) {
